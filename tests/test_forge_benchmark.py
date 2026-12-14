@@ -309,3 +309,69 @@ class RestoreTests(unittest.TestCase):
         self.assertTrue(r("fault"))
         self.assertTrue(r.unconfirmed)
         self.assertFalse(r.gave_up)
+
+
+class GridTests(unittest.TestCase):
+    def walk(self, verdicts, full=False, vs=(1100, 1110, 1120), fs=(600, 625, 650, 675, 700)):
+        """verdicts(mv, mhz) -> verdict; returns the settings actually measured."""
+        g, seen = fb.GridState(max(fs), full=full), []
+        for mv in vs:
+            for f in fs:
+                if g.skip(mv, f):
+                    if g.exhausted():
+                        return seen
+                    continue
+                seen.append((mv, f))
+                if g.record(mv, f, verdicts(mv, f)):
+                    return seen
+        return seen
+
+    def test_new_voltage_starts_at_previous_failure(self):
+        # passes up to 600 + (mv-1100)*2.5 MHz
+        v = lambda mv, f: "pass" if f <= 600 + (mv - 1100) * 2.5 else "error"
+        seen = self.walk(v)
+        self.assertEqual(seen, [(1100, 600), (1100, 625), (1110, 625), (1110, 650),
+                                (1120, 650), (1120, 675)])
+        self.assertGreater(len(self.walk(v, full=True)), len(seen))
+
+    def test_thermal_caps_higher_voltages(self):
+        v = lambda mv, f: "thermal" if f >= 650 else "pass"
+        self.assertEqual(self.walk(v), [(1100, 600), (1100, 625), (1100, 650)])
+
+    def test_thermal_at_first_frequency_stops(self):
+        v = lambda mv, f: "thermal"
+        self.assertEqual(self.walk(v), [(1100, 600)])
+
+    def test_passing_to_the_top_ends_the_sweep(self):
+        self.assertEqual(len(self.walk(lambda mv, f: "pass")), 5)
+
+
+class RampTests(unittest.TestCase):
+    def ramp_dev(self, readings):
+        it = iter(readings)
+        last = [None]
+
+        def snap():
+            try:
+                last[0] = next(it)
+            except StopIteration:
+                pass
+            f, v = last[0]
+            return dict(snap_base(), freq_hz=f * 1e6, set_mv=v)
+        d = fb.Forge("192.0.2.1")
+        d.snap = snap
+        return d
+
+    def test_waits_through_a_slow_ramp(self):
+        steps = [(850 - 10 * i, 1170 - 2 * i) for i in range(30)] + [(625, 1110)]
+        d = self.ramp_dev(steps)
+        self.assertEqual(d.wait_applied(1110, 625, stall=5, poll=0)["set_mv"], 1110)
+
+    def test_gives_up_when_stuck(self):
+        d = self.ramp_dev([(612.5, 1120)])
+        with self.assertRaises(RuntimeError):
+            d.wait_applied(1110, 625, stall=0.05, poll=0.01)
+
+
+def snap_base():
+    return snap(0, 0)

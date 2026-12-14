@@ -43,7 +43,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime
 
-VERSION = "0.2.1"
+VERSION = "0.3.1"
 NET_ERRORS = (OSError, http.client.HTTPException)
 DIFF1_HASHES = 2 ** 32
 CORES_PER_CHIP = {"BM1370": 2040, "BM1368": 1276, "BM1366": 894, "BM1397": 672}
@@ -274,19 +274,28 @@ class Forge:
     def set_fixed(self, mv, mhz):
         self.set_tuning({"Fixed": {"frequency_khz": int(mhz * 1000), "voltage_mv": int(mv)}})
 
-    def wait_applied(self, mv, mhz, timeout=45):
-        end = time.time() + timeout
-        last = None
-        while time.time() < end:
+    def wait_applied(self, mv, mhz, stall=45, limit=600, poll=1.5):
+        """Wait until the miner runs the target setting. Forge ramps frequency
+        and voltage gradually (a few MHz per second), so a big jump can take a
+        minute or more: keep waiting while the readings are still moving, and
+        give up only when they stop changing for `stall` seconds."""
+        start = time.time()
+        moved_at, last, prev = start, None, None
+        while time.time() - start < limit:
             try:
                 last = self.snap()
                 if abs(last["freq_hz"] - mhz * 1e6) < 1e3 and abs(last["set_mv"] - mv) <= 1:
                     return last
+                cur = (last["freq_hz"], last["set_mv"])
+                if cur != prev:
+                    moved_at, prev = time.time(), cur
             except NET_ERRORS:
                 pass
-            time.sleep(1.5)
-        raise RuntimeError("device did not reach %d mV / %d MHz within %ds (last: %s mV / %s MHz)"
-                           % (mv, mhz, timeout, last and last["set_mv"], last and last["freq_hz"] / 1e6))
+            if time.time() - moved_at > stall:
+                break
+            time.sleep(poll)
+        raise RuntimeError("device did not reach %d mV / %d MHz (stuck at %s mV / %s MHz)"
+                           % (mv, mhz, last and last["set_mv"], last and last["freq_hz"] / 1e6))
 
 
 # --------------------------------------------------------------------------- limits
@@ -382,6 +391,60 @@ def plan(mode, v0, f0, args, bounds):
             f += args.frequency_step
         v += args.voltage_step
     return out
+
+
+class GridState:
+    """Decides which grid settings are worth measuring.
+
+    Errors fall as voltage rises, so a frequency that passed at one voltage
+    will pass at the next. Each new voltage therefore starts at the frequency
+    that failed one voltage lower, instead of re-measuring everything from f0.
+    A thermal stop caps frequency for all higher voltages. full=True measures
+    every frequency at every voltage (the old behaviour)."""
+
+    def __init__(self, fmax, full=False):
+        self.fmax, self.full = fmax, full
+        self.f_cap = self.floor = self.cur_v = self.done_v = None
+        self.fail_at = self.top_pass = self.first_at_v = None
+
+    def _new_voltage(self, mv):
+        if self.cur_v is not None and not self.full:
+            if self.fail_at is not None:
+                self.floor = self.fail_at
+            elif self.f_cap is not None:
+                self.floor = self.f_cap        # heat-capped: more voltage below the cap only costs power
+            elif self.top_pass is not None and self.top_pass >= self.fmax:
+                self.floor = self.fmax + 1     # passed all the way up: nothing left to find
+        self.cur_v, self.fail_at, self.top_pass, self.first_at_v = mv, None, None, None
+
+    def skip(self, mv, mhz):
+        if mv != self.cur_v:
+            self._new_voltage(mv)
+        if self.done_v == mv:
+            return True
+        if self.f_cap is not None and mhz >= self.f_cap:
+            return True
+        return self.floor is not None and mhz < self.floor
+
+    def record(self, mv, mhz, verdict):
+        """Returns True if this was a thermal stop at the first frequency of its voltage."""
+        first = self.first_at_v is None
+        if first:
+            self.first_at_v = mhz
+        if verdict == "pass":
+            self.top_pass = mhz
+        elif verdict in ("error", "invalid"):
+            self.fail_at, self.done_v = mhz, mv
+        elif verdict in ("thermal", "aborted"):
+            self.f_cap = mhz if self.f_cap is None else min(self.f_cap, mhz)
+            self.done_v = mv
+            return first
+        return False
+
+    def exhausted(self):
+        if self.floor is None:
+            return False
+        return self.floor > self.fmax or (self.f_cap is not None and self.floor >= self.f_cap)
 
 
 # --------------------------------------------------------------------------- run
@@ -519,6 +582,16 @@ def soak(dev, row, args, lim, cores):
     return True, None
 
 
+def apply_original_wait(dev, original):
+    """Best effort: let the ramp back to the original setting finish."""
+    fixed = original.get("Fixed") if isinstance(original, dict) else None
+    if fixed and "voltage_mv" in fixed and "frequency_khz" in fixed:
+        try:
+            dev.wait_applied(fixed["voltage_mv"], fixed["frequency_khz"] / 1000.0)
+        except RuntimeError as e:
+            log("  original setting not reached yet (%s)" % e)
+
+
 def cool_down(dev, lim, baseline=None, timeout=300, interval=5):
     """After a thermal abort, wait on the safe setting until the chips are back
     near where they started, so the next setting does not abort on residual heat."""
@@ -595,6 +668,9 @@ def build_parser():
                    help="what to pick among passers (default: efficiency in efficiency mode, else hashrate)")
     p.add_argument("--error-headroom", type=float, default=0.75,
                    help="prefer settings whose error is under this fraction of --max-error")
+    p.add_argument("--grid-full", action="store_true",
+                   help="grid: measure every frequency at every voltage instead of starting each "
+                        "voltage where the previous one failed")
     p.add_argument("--warmup", type=int, default=120, help="seconds after applying before sampling")
     p.add_argument("--benchmark-time", type=int, default=300, help="sample window per setting, seconds")
     p.add_argument("--interval", type=int, default=5)
@@ -772,6 +848,8 @@ def main(argv=None):
         print("Limits: error %.2f%%, chip %.0f C, board %.0f C, PSU %.0f C, margin %.1f C"
               % (args.max_error, args.max_chip_temp, args.max_pcb_temp, args.max_psu_temp, args.thermal_margin))
         print("(dry run uses generic BM1370 bounds; a real run uses the limits the miner reports)")
+        if args.mode == "grid" and not args.grid_full:
+            print("(grid count is an upper bound: each voltage starts where the one below failed)")
         return 0
 
     user, pw = credentials(args)
@@ -806,15 +884,15 @@ def main(argv=None):
                                                       "max_psu_temp", "thermal_margin", "error_headroom")}}
     code = 0
     try:
-        f_cap = None
-        voltage_done = None
+        grid = GridState(min(bounds["fmax"], args.max_frequency), full=args.grid_full)
         fatal = None
         unreliable = None
         for mv, mhz in plan(args.mode, v0, f0, args, bounds):
             if args.mode == "grid":
-                if voltage_done == mv:
-                    continue
-                if f_cap is not None and mhz >= f_cap:
+                if grid.skip(mv, mhz):
+                    if grid.exhausted():
+                        log("Nothing left to find at higher voltages; sweep complete.")
+                        break
                     continue
             for attempt in (1, 2):
                 r = measure(dev, mv, mhz, args, lim, cores)
@@ -833,20 +911,19 @@ def main(argv=None):
                 fatal = r["aborted"]
                 log("Hardware fault (%s); stopping the run." % fatal)
                 break
+            hot_at_first = grid.record(mv, mhz, r["verdict"]) if args.mode == "grid" else False
             if r["verdict"] in ("thermal", "aborted"):
                 if args.mode == "efficiency":
                     break
-                f_cap = mhz if f_cap is None else min(f_cap, mhz)
-                voltage_done = mv
-                if mhz == f0:
-                    log("Too hot at the lowest frequency of this voltage; higher voltages only run hotter. Stopping.")
+                if hot_at_first:
+                    log("Too hot at the first frequency of this voltage; higher voltages only run hotter. Stopping.")
                     break
                 dev.set_tuning(original)
+                apply_original_wait(dev, original)
                 if not cool_down(dev, lim, baseline):
                     log("Chips did not cool down on the original setting; stopping.")
                     break
             elif r["verdict"] in ("error", "invalid"):
-                voltage_done = mv
                 if args.mode == "efficiency":
                     break
         chosen = None
@@ -871,6 +948,7 @@ def main(argv=None):
                             break
                         log("  soak failed (%s); trying the next passer" % why)
                         dev.set_tuning(original)
+                        apply_original_wait(dev, original)
                         cool_down(dev, lim, baseline)
                         continue
                 chosen = cand

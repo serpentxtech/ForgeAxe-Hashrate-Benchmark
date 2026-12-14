@@ -40,7 +40,7 @@ unencrypted; run the tool on the same trusted network as the miner.
 | Mode | What it does |
 |---|---|
 | `efficiency` | Holds the frequency and lowers voltage step by step until the error rate fails. Good for cutting heat and power. |
-| `grid` (default) | At each voltage, raises frequency until the error rate or a temperature limit stops it, then moves up a voltage step. |
+| `grid` (default) | At each voltage, raises frequency until the error rate or a temperature limit stops it, then moves up a voltage step. Each new voltage starts at the frequency that failed one step lower, since more voltage only helps there; `--grid-full` measures every combination instead. A heat stop caps frequency for all higher voltages. |
 | `--check` | Read-only: measures the current setting once. |
 | `--dry-run` | Prints the plan and exits. |
 
