@@ -1,0 +1,3 @@
+forge_benchmark_results_*
+__pycache__/
+*.pyc

@@ -1,0 +1,66 @@
+metrics_dropped 0
+chips_expected 4
+voltage_domains 1
+hashboards 1
+fan_speed_control 100 1797136890747
+fan_rpm{fan="a"} 2315 1797136890747
+fan_rpm{fan="b"} 0 1797136890747
+pid_source{source="chip",stat="max"} 0 1797136890748
+pid_source{source="chip",stat="mean"} 0 1797136890748
+pid_source{source="hashboard",stat="max"} 1 1797136890748
+pid_source{source="hashboard",stat="mean"} 0 1797136890748
+pcb_temperature_celsius{hashboard="0",id="0x48"} 50.250 1797136890735
+psu_temperature_celsius 60.062 1797136890741
+pid_temperature_celsius{type="measured"} 50.250 1797136890747
+pid_temperature_celsius{type="target"} 47.000 1797136890748
+uptime_seconds 41407
+ntp_synced 1
+psu_power_watts{type="input"} 84.250 1797136891106
+psu_power_watts{type="output"} 69.250 1797136891106
+psu_voltage_volts{type="psu"} 1.150 1797136891106
+psu_status{flag="current_limit"} 0 1797136891106
+psu_status{flag="thermal_shutdown"} 0 1797136891106
+psu_status{flag="overvoltage"} 0 1797136891106
+psu_status{flag="undervoltage"} 0 1797136891106
+frequency_hertz{hashboard="0"} 600000000 1797136890874
+uart_desync_bytes{hashboard="0"} 261 1797136890874
+hashboard_present{hashboard="0"} 1 1797136890874
+hashrate_hps{hashboard="0"} 4876128859852 1797136890874
+hashboard_shares{hashboard="0",type="valid"} 46917312 1797136890874
+pool_work_shares{hashboard="0",pool="0"} 46917312 1797136890875
+pool_work_shares{hashboard="0",pool="1"} 0 1797136890875
+pool_work_shares{hashboard="0",pool="2"} 0 1797136890875
+miner_state{state="waitingForPool"} 0 1797136890875
+miner_state{state="starting"} 0 1797136890875
+miner_state{state="running"} 1 1797136890875
+miner_state{state="stopped"} 0 1797136890875
+cpu_busy_ratio{cpu="0"} 0.895 1797136889731
+cpu_busy_ratio{cpu="1"} 0.927 1797136889731
+application_version_details{built="261130134528",commit="4432f6bbb065"} 1
+http_requests{port="8081"} 0
+http_requests{port="80"} 335
+pool_submits{pool="2",type="accepted"} 0 1797136890947
+pool_shares{pool="2",type="accepted"} 0 1797136890948
+pool_submits{pool="2",type="rejected"} 0 1797136890948
+pool_shares{pool="2",type="rejected"} 0 1797136890948
+pool_difficulty{pool="2"} 0 1797136890948
+pool_reconnects{pool="2"} 1364 1797136890948
+pool_submits{pool="1",type="accepted"} 0 1797136889780
+pool_shares{pool="1",type="accepted"} 0 1797136889780
+pool_submits{pool="1",type="rejected"} 0 1797136889780
+pool_shares{pool="1",type="rejected"} 0 1797136889781
+pool_difficulty{pool="1"} 10000 1797136889781
+pool_reconnects{pool="1"} 1 1797136889781
+pool_submits{pool="0",type="accepted"} 12436 1797136889778
+pool_shares{pool="0",type="accepted"} 46682512 1797136889778
+pool_submits{pool="0",type="rejected"} 0 1797136889778
+pool_shares{pool="0",type="rejected"} 0 1797136889778
+pool_difficulty{pool="0"} 3484 1797136889778
+pool_reconnects{pool="0"} 1 1797136889778
+pcb_temperature_celsius{hashboard="0",id="0x4a"} 43.437 1797136890740
+chip_temperature_celsius{chip_addr="0",hashboard="0"} 75.687 1797136890740
+chip_temperature_celsius{chip_addr="1",hashboard="0"} 79.687 1797136890741
+chip_temperature_celsius{chip_addr="2",hashboard="0"} 102.250 1797136890741
+chip_temperature_celsius{chip_addr="3",hashboard="0"} 71.437 1797136890741
+chips_discovered{hashboard="0"} 4
+psu_set_voltage_volts 1.150 1797136891106
